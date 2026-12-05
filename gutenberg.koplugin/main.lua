@@ -1,4 +1,11 @@
+local plugin_dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\][^/\\]+$")
+if plugin_dir then
+    package.path = plugin_dir .. "/?.lua;" .. package.path
+end
+
 local Blitbuffer = require("ffi/blitbuffer")
+local QRMessage = require("ui/widget/qrmessage")
+local WebSetup = require("web_setup")
 local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -193,7 +200,7 @@ local function xml_unescape(str)
         end)
 end
 
-local function http_get_body(target_url, redirect_depth, auth_header)
+local function http_get_body(target_url, redirect_depth, auth_header, cookie_header)
     redirect_depth = redirect_depth or 0
     if redirect_depth > 6 then
         return nil, "Too many redirects"
@@ -207,6 +214,9 @@ local function http_get_body(target_url, redirect_depth, auth_header)
     }
     if auth_header and auth_header ~= "" then
         req_headers["Authorization"] = auth_header
+    end
+    if cookie_header and cookie_header ~= "" then
+        req_headers["Cookie"] = cookie_header
     end
 
     local req = {
@@ -230,7 +240,7 @@ local function http_get_body(target_url, redirect_depth, auth_header)
         if not next_url:match("^https?://") then
             next_url = urlmod.absolute(target_url, next_url)
         end
-        return http_get_body(next_url, redirect_depth + 1, auth_header)
+        return http_get_body(next_url, redirect_depth + 1, auth_header, cookie_header)
     end
 
     if num_code < 200 or num_code >= 300 then
@@ -870,6 +880,12 @@ function GutenbergStore:init()
         title = _("Unlimited Library"),
         general = true,
     })
+    Dispatcher:registerAction("gutenberg_web_setup", {
+        category = "none",
+        event = "ShowGutenbergWebSetup",
+        title = _("Unlimited Library: Web Setup (QR)"),
+        general = true,
+    })
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
@@ -1041,14 +1057,74 @@ function GutenbergStore:addToMainMenu(menu_items)
     menu_items.gutenberg_store = {
         sorting_hint = "search",
         text = _("Unlimited Library"),
-        callback = function()
-            self:openStorefront()
-        end,
+        sub_item_table = {
+            {
+                text = _("Open Store"),
+                callback = function()
+                    self:openStorefront()
+                end,
+            },
+            {
+                text = _("Web Setup & Cookie Upload (QR)"),
+                callback = function()
+                    self:openWebSetup()
+                end,
+            },
+            {
+                text = _("Add Portal: Libby (OverDrive)"),
+                callback = function()
+                    self:addCompanionTemplate("Libby (OverDrive)", "https://libbyapp.com/")
+                end,
+            },
+            {
+                text = _("Add Portal: Oxford Bodleian"),
+                callback = function()
+                    self:addCompanionTemplate("Oxford Bodleian", "https://solo.bodleian.ox.ac.uk/")
+                end,
+            },
+            {
+                text = _("Add Portal: British Library"),
+                callback = function()
+                    self:addCompanionTemplate("British Library", "https://www.bl.uk/")
+                end,
+            },
+        },
     }
 end
 
 function GutenbergStore:onShowGutenbergStore()
     self:openStorefront()
+end
+
+function GutenbergStore:onShowGutenbergWebSetup()
+    self:openWebSetup()
+end
+
+function GutenbergStore:openWebSetup(on_change)
+    local ok, url = pcall(function() return WebSetup:start(self, on_change) end)
+    if not ok or not url then
+        UIManager:show(InfoMessage:new{ text = _("Could not start local web server. Check Wi-Fi connection.") })
+        return
+    end
+    UIManager:show(QRMessage:new{
+        text = url,
+        title = _("Web Setup & Cookie Upload"),
+        info_text = _("Scan on your phone/PC on the same Wi-Fi:\n") .. url .. _("\n\nTap outside or Done when finished."),
+        dismiss_callback = function() WebSetup:stop() end,
+    })
+end
+
+function GutenbergStore:addCompanionTemplate(name, url)
+    local custom = self.settings:readSetting("custom_sources") or {}
+    table.insert(custom, {
+        id = "portal_" .. tostring(os.time()) .. "_" .. tostring(#custom + 1),
+        name = name,
+        kind = "companion",
+        url = url,
+    })
+    self.settings:saveSetting("custom_sources", custom)
+    self.settings:flush()
+    UIManager:show(InfoMessage:new{ text = name .. _(" added to Sources!") })
 end
 
 function GutenbergStore:getAllSources()
@@ -1063,11 +1139,12 @@ function GutenbergStore:getAllSources()
                 table.insert(list, {
                     id = cs.id,
                     name = cs.name,
-                    badge = "SELF-HOSTED",
-                    paid = false,
-                    kind = "opds",
+                    badge = cs.kind == "companion" and "PORTAL" or "SELF-HOSTED",
+                    paid = cs.kind == "companion",
+                    kind = cs.kind or "opds",
                     url = cs.url,
                     auth = cs.auth,
+                    cookie = cs.cookie,
                     default_enabled = true,
                     is_custom = true,
                     description = cs.url,
@@ -1131,6 +1208,18 @@ function GutenbergStore:showSourcesDialog(parent_view)
     dlg = ButtonDialog:new{
         title = _("Library Sources & Catalogs"),
         buttons = {
+            {
+                {
+                    text = _("🌐 Web Setup & Cookie Upload (QR)"),
+                    background = Blitbuffer.COLOR_WHITE,
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:openWebSetup(function()
+                            if parent_view and parent_view.refresh then parent_view:refresh() end
+                        end)
+                    end,
+                },
+            },
             {
                 {
                     text = _("+ Add Your Own Source (Self-Hosted)"),
@@ -1418,8 +1507,14 @@ function GutenbergStore:loadActiveSource(view)
     local src = self:getSourceById(view.active_source_id)
     if not src or src.kind == "gutendex" then
         self:loadGenre(view, view.active_genre_idx or 1)
+    elseif src.kind == "companion" then
+        UIManager:show(QRMessage:new{
+            text = src.url,
+            title = src.name,
+            info_text = _("Open in your phone/PC browser to sign in:\n") .. src.url,
+        })
     elseif src.kind == "opds" then
-        self:fetchOpdsFeed(view, src.url, 1, src.auth)
+        self:fetchOpdsFeed(view, src.url, 1, src.auth, src.cookie)
     end
 end
 
@@ -1521,7 +1616,7 @@ function GutenbergStore:fetchCatalogUrl(view, api_url, page_num)
     end)
 end
 
-function GutenbergStore:fetchOpdsFeed(view, feed_url, page_num, auth_header)
+function GutenbergStore:fetchOpdsFeed(view, feed_url, page_num, auth_header, cookie_header)
     local is_local = feed_url:match("^https?://127%.") or feed_url:match("^https?://localhost") or feed_url:match("^https?://192%.168%.") or feed_url:match("^https?://10%.")
     local runner = is_local and function(fn) fn() end or function(fn) NetworkMgr:runWhenOnline(fn) end
 
@@ -1532,7 +1627,7 @@ function GutenbergStore:fetchOpdsFeed(view, feed_url, page_num, auth_header)
         }
         UIManager:show(loading)
 
-        local body, err = http_get_body(feed_url, 0, auth_header)
+        local body, err = http_get_body(feed_url, 0, auth_header, cookie_header)
         if not body then
             UIManager:close(loading)
             UIManager:show(InfoMessage:new{
@@ -1656,7 +1751,8 @@ function GutenbergStore:borrowAndReadBook(book, view)
         }
         UIManager:show(msg)
 
-        local epub_bytes, err = http_get_body(epub_url, 0, auth_header)
+        local src = self:getSourceById(book.source_id)
+        local epub_bytes, err = http_get_body(epub_url, 0, auth_header, src and src.cookie or nil)
         UIManager:close(msg)
 
         if not epub_bytes or #epub_bytes < 512 then

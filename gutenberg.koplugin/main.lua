@@ -879,7 +879,9 @@ function GutenbergStore:init()
     util.makePath(self.cover_cache_dir)
     util.makePath(self:getBooksDir())
 
-    -- Integrated cleanly via Main Menu & Dispatcher without altering SimpleUI bottom bar
+    UIManager:nextTick(function()
+        self:ensureBottomBarShortcut()
+    end)
 end
 
 function GutenbergStore:ensureBottomBarShortcut()
@@ -899,14 +901,58 @@ function GutenbergStore:ensureBottomBarShortcut()
         end
     end
 
+    -- Also mirror icon into simpleui/icons/ for SimpleUI v3.x icon lookups
+    local std_icons_dir = simpleui_dir .. "/icons"
+    if lfs.attributes(std_icons_dir, "mode") == "directory" then
+        local std_icon = std_icons_dir .. "/gutenberg_store.svg"
+        if not util.fileExists(std_icon) then
+            local f = io.open(std_icon, "w")
+            if f then
+                f:write(STORE_ICON_SVG)
+                f:close()
+            end
+        end
+    end
+
+    -- Register in SimpleUI's runtime action table if already loaded
+    local sui_cfg = package.loaded["infra/sui_config"]
+    if type(sui_cfg) == "table" and type(sui_cfg.ALL_ACTIONS) == "table" then
+        local found_runtime = false
+        for _, act in ipairs(sui_cfg.ALL_ACTIONS) do
+            if act.id == "gutenberg_store" then
+                found_runtime = true
+                break
+            end
+        end
+        if not found_runtime then
+            table.insert(sui_cfg.ALL_ACTIONS, {
+                id = "gutenberg_store",
+                label = _("Store"),
+                icon = icon_file,
+                dispatcher_action = "gutenberg_store_show",
+                event = "ShowGutenbergStore",
+            })
+        end
+    end
+
     if self.settings:readSetting("simpleui_pinned") then
         return
     end
 
     local settings_dir = DataStorage:getSettingsDir()
-    local sui_path = settings_dir .. "/simpleui.lua"
-    if not util.fileExists(sui_path) and util.fileExists(settings_dir .. "/simpleui_settings.lua") then
+    local sui_v3_path = settings_dir .. "/simpleui/sui_settings.lua"
+    local sui_path = nil
+    local is_v3 = false
+
+    if util.fileExists(sui_v3_path) then
+        sui_path = sui_v3_path
+        is_v3 = true
+    elseif util.fileExists(settings_dir .. "/simpleui.lua") then
+        sui_path = settings_dir .. "/simpleui.lua"
+    elseif util.fileExists(settings_dir .. "/simpleui_settings.lua") then
         sui_path = settings_dir .. "/simpleui_settings.lua"
+    else
+        return
     end
 
     local ok, sui = pcall(LuaSettings.open, LuaSettings, sui_path)
@@ -914,23 +960,36 @@ function GutenbergStore:ensureBottomBarShortcut()
         return
     end
 
-    local custom_actions = sui:readSetting("custom_actions")
-    if type(custom_actions) ~= "table" then
-        custom_actions = {}
+    if is_v3 then
+        sui:saveSetting("simpleui_qa_gutenberg_store", {
+            id = "gutenberg_store",
+            label = _("Store"),
+            kind = "dispatcher",
+            action = "gutenberg_store_show",
+            icon = icon_file,
+        })
+    else
+        local custom_actions = sui:readSetting("custom_actions")
+        if type(custom_actions) ~= "table" then
+            custom_actions = {}
+        end
+        custom_actions["gutenberg_store"] = {
+            id = "gutenberg_store",
+            label = _("Store"),
+            title = _("Store"),
+            icon = "gutenberg_store",
+            action = "gutenberg_store_show",
+            dispatcher_action = "gutenberg_store_show",
+            event = "ShowGutenbergStore",
+        }
+        sui:saveSetting("custom_actions", custom_actions)
     end
-    custom_actions["gutenberg_store"] = {
-        id = "gutenberg_store",
-        label = _("Store"),
-        title = _("Store"),
-        icon = "gutenberg_store",
-        action = "gutenberg_store_show",
-        dispatcher_action = "gutenberg_store_show",
-        event = "ShowGutenbergStore",
-    }
-    sui:saveSetting("custom_actions", custom_actions)
 
     local nav_key = nil
-    for _, candidate in ipairs({ "bottom_bar_tabs", "nav_tabs", "tabs", "bottom_tabs" }) do
+    local candidates = is_v3
+        and { "simpleui_bar_tabs", "bottom_bar_tabs", "nav_tabs", "tabs" }
+        or  { "bottom_bar_tabs", "nav_tabs", "tabs", "bottom_tabs" }
+    for _, candidate in ipairs(candidates) do
         if type(sui:readSetting(candidate)) == "table" then
             nav_key = candidate
             break
@@ -947,7 +1006,7 @@ function GutenbergStore:ensureBottomBarShortcut()
             end
         end
         if not already_present then
-            if type(tabs[1]) == "string" then
+            if type(tabs[1]) == "string" or #tabs == 0 then
                 if #tabs >= 6 then
                     tabs[#tabs] = "gutenberg_store"
                 else

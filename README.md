@@ -62,19 +62,13 @@ A clean, E-Ink-friendly cover-grid bookstore plugin for **KOReader** (Kindle & K
 
 ## Integrating with SimpleUI
 
-This plugin is intentionally **non-intrusive**—it registers itself in KOReader's main menu and Dispatcher without overwriting your existing SimpleUI bottom navigation bar or `sui_settings.lua`.
+This plugin automatically anchors a **Store** button onto your **SimpleUI bottom navigation bar** (`settings/simpleui/sui_settings.lua` → `simpleui_bar_tabs`, plus legacy `simpleui.lua` / `bottom_bar_tabs` support) on first launch, so you can tap **Store** from anywhere in 1 tap.
 
-If you want a 1-tap shortcut to **Unlimited Library** inside SimpleUI:
-
-### Option A: Add as a SimpleUI Quick Action or Custom Tab
-1. Open **SimpleUI Settings** (from the menu or Settings tab).
-2. Go to **Navigation Bar** (or **Homescreen → Quick Actions**).
-3. Add a **Dispatcher Action** item and select **Unlimited Library** (`gutenberg_store_show`).
-
-### Option B: Bind to a KOReader Gesture (Works Everywhere)
-1. Open **Top Menu → Tools (wrench) → More tools → Gesture manager**.
-2. Pick any gesture (e.g., **Two-finger tap** or **Swipe up from bottom-right**).
-3. Choose **General → Unlimited Library**.
+### Optional: Add via SimpleUI Settings or Gestures
+If you customize your SimpleUI bar later or want an extra shortcut:
+1. Open **SimpleUI Settings → Navigation Bar** (or **Homescreen → Quick Actions**).
+2. Add the **Unlimited Library** (`gutenberg_store_show`) Dispatcher action.
+3. Or bind **General → Unlimited Library** in **Tools → More tools → Gesture manager**.
 
 ---
 

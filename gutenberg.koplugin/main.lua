@@ -914,23 +914,26 @@ function GutenbergStore:ensureBottomBarShortcut()
         end
     end
 
-    -- Register in SimpleUI's runtime action table if already loaded
-    local sui_cfg = package.loaded["infra/sui_config"]
-    if type(sui_cfg) == "table" and type(sui_cfg.ALL_ACTIONS) == "table" then
-        local found_runtime = false
-        for _, act in ipairs(sui_cfg.ALL_ACTIONS) do
-            if act.id == "gutenberg_store" then
-                found_runtime = true
-                break
-            end
+    -- Register via SimpleUI v3.x official external plugin API (QA.register)
+    local QA = package.loaded["features/sui_quickactions"]
+    if type(QA) ~= "table" then
+        local ok_qa, mod = pcall(require, "features/sui_quickactions")
+        if ok_qa and type(mod) == "table" then
+            QA = mod
         end
-        if not found_runtime then
-            table.insert(sui_cfg.ALL_ACTIONS, {
-                id = "gutenberg_store",
-                label = _("Store"),
-                icon = icon_file,
-                dispatcher_action = "gutenberg_store_show",
-                event = "ShowGutenbergStore",
+    end
+    if type(QA) == "table" and type(QA.register) == "function" then
+        local already_reg = type(QA.isRegistered) == "function" and QA.isRegistered("gutenberg_store")
+        if not already_reg then
+            QA.register({
+                id                = "gutenberg_store",
+                label             = _("Store"),
+                icon              = icon_file,
+                is_in_place       = true,
+                is_async_in_place = true,
+                execute           = function(_ctx)
+                    self:openStorefront()
+                end,
             })
         end
     end
